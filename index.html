@@ -1,0 +1,1065 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>케플러 타원궤도 시뮬레이터</title>
+<style>
+/* ── 토큰: 다크 = 밤하늘, 라이트 = 백지 위 판화 도해 ───────────── */
+:root {
+  --ground:   #eef1f7;
+  --panel:    #ffffff;
+  --sunken:   #f5f8fc;
+  --line:     #d3dbe8;
+  --line-soft:#e4eaf3;
+  --ink:      #141b29;
+  --muted:    #5a6880;
+  --sun:      #b8720a;
+  --planet:   #1565c0;
+  --trail:    #6ba3de;
+  --guide:    #9aa8bd;
+  --sector-a: rgba(184, 114, 10, .13);
+  --sector-b: rgba(21, 101, 192, .11);
+  --sector-e: rgba(90, 110, 140, .35);
+  --sky:      #fbfcfe;
+  --good:     #147a5c;
+  --v-fill:   rgba(21, 101, 192, .12);
+  --shadow:   0 1px 2px rgba(20, 27, 41, .07), 0 6px 18px rgba(20, 27, 41, .05);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground:   #0a0e1a;
+    --panel:    #121a2b;
+    --sunken:   #0b1120;
+    --line:     #23304a;
+    --line-soft:#1a2438;
+    --ink:      #d8e1f0;
+    --muted:    #8090a8;
+    --sun:      #ffb02e;
+    --planet:   #5aa9ff;
+    --trail:    #3c6ea5;
+    --guide:    #55637d;
+    --sector-a: rgba(255, 176, 46, .13);
+    --sector-b: rgba(90, 169, 255, .13);
+    --sector-e: rgba(140, 160, 190, .28);
+    --sky:      #070b14;
+    --good:     #4ec9a0;
+    --v-fill:   rgba(90, 169, 255, .14);
+    --shadow:   0 1px 2px rgba(0, 0, 0, .4);
+  }
+}
+/* 뷰어 토글이 미디어쿼리를 양방향으로 이겨야 한다 */
+:root[data-theme="light"] {
+  --ground:#eef1f7; --panel:#ffffff; --sunken:#f5f8fc; --line:#d3dbe8;
+  --line-soft:#e4eaf3; --ink:#141b29; --muted:#5a6880; --sun:#b8720a;
+  --planet:#1565c0; --trail:#6ba3de; --guide:#9aa8bd;
+  --sector-a:rgba(184,114,10,.13); --sector-b:rgba(21,101,192,.11);
+  --sector-e:rgba(90,110,140,.35); --sky:#fbfcfe; --good:#147a5c;
+  --v-fill:rgba(21,101,192,.12);
+  --shadow:0 1px 2px rgba(20,27,41,.07), 0 6px 18px rgba(20,27,41,.05);
+}
+:root[data-theme="dark"] {
+  --ground:#0a0e1a; --panel:#121a2b; --sunken:#0b1120; --line:#23304a;
+  --line-soft:#1a2438; --ink:#d8e1f0; --muted:#8090a8; --sun:#ffb02e;
+  --planet:#5aa9ff; --trail:#3c6ea5; --guide:#55637d;
+  --sector-a:rgba(255,176,46,.13); --sector-b:rgba(90,169,255,.13);
+  --sector-e:rgba(140,160,190,.28); --sky:#070b14; --good:#4ec9a0;
+  --v-fill:rgba(90,169,255,.14);
+  --shadow:0 1px 2px rgba(0,0,0,.4);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo",
+               system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 역표(ephemeris)의 어휘 — 자릿수가 흔들리지 않는 등폭 숫자 */
+.mono {
+  font-family: Consolas, "D2Coding", "SF Mono", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.wrap {
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 22px 22px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* ── 머리말 ─────────────────────────────────────────────── */
+header { display: flex; flex-direction: column; gap: 4px; }
+.eyebrow {
+  font-family: Consolas, "D2Coding", monospace;
+  font-size: 10.5px;
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+h1 {
+  margin: 0;
+  font-size: clamp(20px, 2.4vw, 27px);
+  font-weight: 700;
+  letter-spacing: -.02em;
+  text-wrap: balance;
+}
+.lede { margin: 0; color: var(--muted); font-size: 13px; max-width: 68ch; }
+.lede b { color: var(--ink); font-weight: 600; }
+
+/* ── 본체: 스테이지 + 레일 ───────────────────────────────── */
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 14px;
+  align-items: stretch;
+}
+@media (max-width: 980px) {
+  .body { grid-template-columns: minmax(0, 1fr); }
+  .stage { min-height: 420px; }
+}
+
+/* 관측 화면 위, 속도-시간 그래프 아래 — 시계열은 폭이 필요하다 */
+.stage-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.stage {
+  position: relative;
+  flex: 1;
+  background: var(--sky);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  min-height: 470px;
+  box-shadow: var(--shadow);
+}
+#sky { display: block; width: 100%; height: 100%; }
+
+.stage-note {
+  position: absolute;
+  left: 14px; bottom: 12px;
+  font-size: 11px;
+  color: var(--muted);
+  pointer-events: none;
+  background: color-mix(in srgb, var(--sky) 78%, transparent);
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+
+/* ── 레일 ───────────────────────────────────────────────── */
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+  box-shadow: var(--shadow);
+}
+.card h2 {
+  margin: 0 0 10px;
+  font-size: 10.5px;
+  font-family: Consolas, "D2Coding", monospace;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 400;
+}
+/* .card h2 와 명시도가 같으므로 반드시 그 뒤에 와야 margin 을 이긴다 */
+.card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.card-head h2 { margin: 0; }
+.head-note { font-size: 11px; color: var(--muted); }
+.head-note b { color: var(--planet); font-weight: 600; }
+
+/* 슬라이더 */
+.ctrl + .ctrl { margin-top: 13px; }
+.ctrl-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+.ctrl-name { font-size: 12.5px; }
+.ctrl-name em { font-style: normal; color: var(--muted); }
+.ctrl-val {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--planet);
+  font-family: Consolas, "D2Coding", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+input[type="range"] {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 18px;
+  background: transparent; cursor: pointer; margin: 0;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px; background: var(--sunken);
+  border: 1px solid var(--line);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 15px; height: 15px; margin-top: -6.5px;
+  border-radius: 50%; background: var(--planet);
+  border: 2px solid var(--panel);
+  box-shadow: 0 0 0 1px var(--planet);
+}
+input[type="range"]::-moz-range-track {
+  height: 4px; border-radius: 2px; background: var(--sunken);
+  border: 1px solid var(--line);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 13px; height: 13px; border-radius: 50%;
+  background: var(--planet); border: 2px solid var(--panel);
+  box-shadow: 0 0 0 1px var(--planet);
+}
+input[type="range"]:focus-visible { outline: none; }
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 1px var(--planet), 0 0 0 4px color-mix(in srgb, var(--planet) 35%, transparent);
+}
+input[type="range"]:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 1px var(--planet), 0 0 0 4px color-mix(in srgb, var(--planet) 35%, transparent);
+}
+
+.hint { margin: 11px 0 0; font-size: 11px; color: var(--muted); line-height: 1.45; }
+
+/* 체크박스 */
+.check {
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 0; font-size: 12.5px; cursor: pointer;
+}
+.check input { accent-color: var(--planet); width: 14px; height: 14px; cursor: pointer; }
+.check:hover { color: var(--planet); }
+.swatch {
+  width: 9px; height: 9px; border-radius: 2px; flex: none;
+  border: 1px solid var(--sector-e);
+}
+
+/* 버튼 */
+.btns { display: flex; gap: 8px; margin-top: 12px; }
+button {
+  flex: 1; padding: 8px 10px;
+  font-family: inherit; font-size: 12.5px;
+  color: var(--ink); background: var(--sunken);
+  border: 1px solid var(--line); border-radius: 7px;
+  cursor: pointer;
+}
+button:hover { border-color: var(--planet); color: var(--planet); }
+button:focus-visible {
+  outline: 2px solid var(--planet); outline-offset: 2px;
+}
+
+#plot { display: block; width: 100%; height: 190px; }
+#vplot { display: block; width: 100%; height: 158px; }
+
+.sector-note {
+  margin: 9px 0 0; font-size: 11px; color: var(--muted);
+  min-height: 2.9em; line-height: 1.45;
+}
+.sector-note b { color: var(--ink); font-weight: 600; }
+
+/* ── 하단 역표 판독부 ────────────────────────────────────── */
+.ephem {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 4px 2px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  box-shadow: var(--shadow);
+  overflow-x: auto;
+}
+.cell { padding: 9px 14px; border-right: 1px solid var(--line-soft); min-width: 0; }
+.cell:last-child { border-right: 0; }
+.cell .k {
+  font-size: 10px; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--muted); white-space: nowrap;
+  font-family: Consolas, "D2Coding", monospace;
+}
+.cell .v {
+  font-size: 15px; font-weight: 600; white-space: nowrap;
+  font-family: Consolas, "D2Coding", monospace;
+  font-variant-numeric: tabular-nums;
+}
+.cell .v u { text-decoration: none; font-size: 10.5px; font-weight: 400; color: var(--muted); }
+.cell.ok .v { color: var(--good); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="eyebrow">Astronomia Nova 1609 &nbsp;·&nbsp; Harmonices Mundi 1619</div>
+    <h1>케플러 타원궤도 시뮬레이터</h1>
+    <p class="lede">
+      타원을 그려놓고 그 위에 점을 굴리는 것이 아닙니다. <b>뉴턴의 만유인력 법칙(역제곱)을
+      직접 수치적분</b>한 결과이며, 타원도 세 법칙도 계산에서 저절로 나타납니다.
+      단위는 AU · 태양질량 · 년입니다.
+    </p>
+  </header>
+
+  <div class="body">
+    <div class="stage-col">
+      <div class="stage">
+        <canvas id="sky"></canvas>
+        <div class="stage-note">파란 선 = 시뮬레이션이 실제로 지나온 자취</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>속력 — 시간 &nbsp;·&nbsp; 2법칙이 성립하는 이유</h2>
+          <span class="head-note mono" id="v-ratio"></span>
+        </div>
+        <canvas id="vplot"></canvas>
+      </div>
+    </div>
+
+    <div class="rail">
+      <div class="card">
+        <h2>물리량</h2>
+
+        <div class="ctrl">
+          <div class="ctrl-top">
+            <span class="ctrl-name">이심률 <em>e</em></span>
+            <span class="ctrl-val" id="v-e">0.017</span>
+          </div>
+          <input type="range" id="s-e" min="0" max="0.95" step="0.005" value="0.0167"
+                 aria-label="이심률 e">
+        </div>
+
+        <div class="ctrl">
+          <div class="ctrl-top">
+            <span class="ctrl-name">장반경 <em>a</em> (AU)</span>
+            <span class="ctrl-val" id="v-a">1.00</span>
+          </div>
+          <input type="range" id="s-a" min="0.2" max="5" step="0.05" value="1"
+                 aria-label="장반경 a (AU)">
+        </div>
+
+        <div class="ctrl">
+          <div class="ctrl-top">
+            <span class="ctrl-name">중심질량 <em>M</em> (M☉)</span>
+            <span class="ctrl-val" id="v-m">1.00</span>
+          </div>
+          <input type="range" id="s-m" min="0.2" max="3" step="0.05" value="1"
+                 aria-label="중심질량 M (태양질량)">
+        </div>
+
+        <div class="ctrl">
+          <div class="ctrl-top">
+            <span class="ctrl-name">재생 속도 <em>(년/초)</em></span>
+            <span class="ctrl-val" id="v-s">0.40</span>
+          </div>
+          <input type="range" id="s-s" min="0.05" max="3" step="0.05" value="0.4"
+                 aria-label="재생 속도 (년/초)">
+        </div>
+
+        <p class="hint">행성 질량은 무시하고 태양을 원점에 고정합니다 (M ≫ m).</p>
+
+        <div class="btns">
+          <button id="btn-play">일시정지</button>
+          <button id="btn-reset">처음으로</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>표시</h2>
+        <label class="check">
+          <input type="checkbox" id="c-l1" checked>
+          <span>1법칙 — 두 초점 · 장축/단축</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="c-l2" checked>
+          <span class="swatch" style="background:var(--sector-a)"></span>
+          <span class="swatch" style="background:var(--sector-b)"></span>
+          <span>2법칙 — 등시간 면적 스윕</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="c-scale">
+          <span>고정 축척 — 궤도 크기 비교</span>
+        </label>
+        <p class="sector-note" id="sector-note"></p>
+      </div>
+
+      <div class="card">
+        <h2>3법칙 — T² = a³ / M</h2>
+        <canvas id="plot"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="ephem" id="ephem">
+    <div class="cell"><div class="k">거리 r</div><div class="v" id="e-r">–</div></div>
+    <div class="cell"><div class="k">속력 v</div><div class="v" id="e-v">–</div></div>
+    <div class="cell"><div class="k">T 이론</div><div class="v" id="e-tt">–</div></div>
+    <div class="cell"><div class="k">T 실측</div><div class="v" id="e-tm">–</div></div>
+    <div class="cell"><div class="k">면적속도 dA/dt</div><div class="v" id="e-da">–</div></div>
+    <div class="cell"><div class="k">T² / a³</div><div class="v" id="e-ra">–</div></div>
+    <div class="cell ok"><div class="k">보존량 표류</div><div class="v" id="e-dr">–</div></div>
+    <div class="cell"><div class="k">경과 시간</div><div class="v" id="e-el">–</div></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+/* ══ 물리 ══════════════════════════════════════════════════════
+   단위계: AU, 년(yr), 태양질량(M☉)  →  G·M☉ = 4π²,  따라서 T² = a³/M
+   kepler_orbit.py 에서 이식 (Python 판에서 수치 검증 완료).
+   ═══════════════════════════════════════════════════════════ */
+const FOUR_PI_SQ = 4 * Math.PI * Math.PI;   // 이 단위계에서의 G·M☉
+const AU_YR_TO_KMS = 4.740570;              // 1 AU/yr = 4.74057 km/s
+const BASE_STEPS_PER_ORBIT = 8000;          // r = a 기준 한 바퀴 분할 수
+const N_SECTORS = 8;                        // 2법칙: 주기를 8등분
+const POINTS_PER_SECTOR = 260;              // 부채꼴 넓이 계산용 표본 점
+const TRAIL_MAX = 4000;
+
+class Orbit {
+  constructor() { this.reset(1, 0.0167, 1); }
+
+  reset(a, e, mass) {
+    this.a = a; this.e = e; this.mass = mass;
+    this.gm = FOUR_PI_SQ * mass;
+
+    // 근일점에서 출발: r_p = a(1−e), vis-viva 로 v_p 결정
+    this.x = a * (1 - e);
+    this.y = 0;
+    this.vx = 0;
+    this.vy = Math.sqrt(this.gm / a * (1 + e) / (1 - e));
+    this.t = 0;
+
+    // 기준 시간간격. 실제 dt 는 step() 에서 (r/a)^1.5 로 조절된다.
+    this.dt0 = this.periodTheory() / BASE_STEPS_PER_ORBIT;
+
+    this.energy0 = this.energy();
+    this.angmom0 = this.angMomentum();
+    this.lastPeriT = 0;
+    this.periodMeasured = null;
+    this.periCount = 0;
+  }
+
+  periodTheory() { return Math.sqrt(this.a ** 3 / this.mass); }   // √(a³/M)
+  radius() { return Math.hypot(this.x, this.y); }
+  speed() { return Math.hypot(this.vx, this.vy); }
+
+  /** 단위질량당 총 역학적 에너지 ε = v²/2 − GM/r  (이론값 −GM/2a) */
+  energy() { return 0.5 * (this.vx ** 2 + this.vy ** 2) - this.gm / this.radius(); }
+
+  /** 단위질량당 각운동량 L = x·vy − y·vx.  dA/dt = L/2 이므로 2법칙의 핵심량 */
+  angMomentum() { return this.x * this.vy - this.y * this.vx; }
+
+  /** 보존량이 얼마나 흐트러졌는지 — 시뮬레이션 신뢰도 지표 */
+  drift() {
+    return [
+      Math.abs((this.energy() - this.energy0) / this.energy0),
+      Math.abs((this.angMomentum() - this.angmom0) / this.angmom0),
+    ];
+  }
+
+  /**
+   * velocity-Verlet 한 걸음.
+   * 시간간격을 dt0·(r/a)^1.5 로 잡아, 근일점을 빠르게 지나는 고이심률
+   * 궤도에서도 정확도가 유지되도록 한다 (e=0.95 에서도 궤도가 닫힘).
+   */
+  step() {
+    const r = Math.hypot(this.x, this.y);
+    const dt = this.dt0 * (r / this.a) ** 1.5;
+
+    const k = -this.gm / (r * r * r);
+    const ax = k * this.x, ay = k * this.y;
+
+    this.x += this.vx * dt + 0.5 * ax * dt * dt;
+    this.y += this.vy * dt + 0.5 * ay * dt * dt;
+
+    const rn = Math.hypot(this.x, this.y);
+    const kn = -this.gm / (rn * rn * rn);
+    const axn = kn * this.x, ayn = kn * this.y;
+
+    this.vx += 0.5 * (ax + axn) * dt;
+    this.vy += 0.5 * (ay + ayn) * dt;
+    this.t += dt;
+  }
+
+  /** simDt(년)만큼 진행하며 근일점 재통과 시각으로 주기를 실측 */
+  advance(simDt, onSample, maxSteps = 400000) {
+    const target = this.t + simDt;
+    let steps = 0;
+    while (this.t < target && steps < maxSteps) {
+      const yPrev = this.y, tPrev = this.t;
+      this.step();
+      steps++;
+
+      // +x 축을 아래에서 위로 가로지르는 순간이 근일점 통과
+      if (yPrev < 0 && this.y >= 0 && this.x > 0) {
+        const frac = -yPrev / (this.y - yPrev);        // 선형보간으로 정밀도 확보
+        const tCross = tPrev + (this.t - tPrev) * frac;
+        this.periodMeasured = tCross - this.lastPeriT;
+        this.lastPeriT = tCross;
+        this.periCount++;
+      }
+      if (onSample) onSample(this.x, this.y, this.t);
+    }
+    return steps;
+  }
+}
+
+/** 다각형 넓이(신발끈 공식). pts 는 [x, y] 목록. */
+function polygonArea(pts) {
+  let s = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    s += pts[i][0] * pts[i + 1][1] - pts[i + 1][0] * pts[i][1];
+  }
+  return Math.abs(s) * 0.5;
+}
+
+/* node 로 물리만 검증할 때 쓰는 통로 (브라우저에서는 무시됨) */
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { Orbit, polygonArea, AU_YR_TO_KMS, N_SECTORS, POINTS_PER_SECTOR };
+}
+
+/* ══ 앱 ════════════════════════════════════════════════════ */
+if (typeof window !== "undefined") (function () {
+
+const sky = document.getElementById("sky");
+const ctx = sky.getContext("2d");
+const plot = document.getElementById("plot");
+const pctx = plot.getContext("2d");
+const vplot = document.getElementById("vplot");
+const vctx = vplot.getContext("2d");
+const $ = (id) => document.getElementById(id);
+
+const orbit = new Orbit();
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let running = !reduced;            // 모션을 줄이는 설정이면 정지 상태로 시작
+let law3Points = [];
+let sectorAreas = [];
+let view = { scale: 100, cx: 0, cy: 0 };
+
+let T, seg, sampleDt, nextSampleT, trail, trailLast, trailMinD2, sectors, lastPeriCount;
+let vCurve, vSampleDt, nextVT;      // 속력-시간 곡선 (첫 한 바퀴 기록 후 되풀이)
+const V_CURVE_POINTS = 400;
+
+/* 캔버스 색은 CSS 토큰에서 읽어 한 시스템으로 유지한다 */
+let C = {};
+function readTokens() {
+  const s = getComputedStyle(document.documentElement);
+  const g = (n) => s.getPropertyValue(n).trim();
+  C = {
+    sky: g("--sky"), ink: g("--ink"), muted: g("--muted"), line: g("--line"),
+    lineSoft: g("--line-soft"), sun: g("--sun"), planet: g("--planet"),
+    trail: g("--trail"), guide: g("--guide"), good: g("--good"),
+    sectorA: g("--sector-a"), sectorB: g("--sector-b"), sectorE: g("--sector-e"),
+    panel: g("--panel"), vFill: g("--v-fill"),
+  };
+}
+
+/* ── HiDPI: 이것이 선명함을 만든다 ── */
+function fitCanvas(cv, c2d) {
+  const dpr = window.devicePixelRatio || 1;
+  const r = cv.getBoundingClientRect();
+  const w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
+  if (cv.width !== w * dpr || cv.height !== h * dpr) {
+    cv.width = w * dpr; cv.height = h * dpr;
+  }
+  c2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { w, h };
+}
+
+/* ── 시뮬레이션 제어 ── */
+function resetSim() {
+  const a = +$("s-a").value, e = +$("s-e").value, m = +$("s-m").value;
+  orbit.reset(a, e, m);
+  T = orbit.periodTheory();
+  seg = T / N_SECTORS;
+  sampleDt = seg / POINTS_PER_SECTOR;
+  nextSampleT = 0;
+  trail = [];
+  trailLast = null;
+  trailMinD2 = (0.004 * a) ** 2;
+  sectors = Array.from({ length: N_SECTORS }, () => []);
+  sectorAreas = [];
+  lastPeriCount = 0;
+  vCurve = [];
+  vSampleDt = T / V_CURVE_POINTS;
+  nextVT = 0;
+}
+
+function onSample(x, y, t) {
+  // 자취: 이동 거리 기준으로 솎아낸다
+  if (!trailLast || (x - trailLast[0]) ** 2 + (y - trailLast[1]) ** 2 > trailMinD2) {
+    trail.push([x, y]);
+    trailLast = [x, y];
+    if (trail.length > TRAIL_MAX) trail.shift();
+  }
+  // 2법칙 부채꼴: 첫 한 바퀴만, 시간 균등 표본
+  if (t <= T && t >= nextSampleT) {
+    const i = Math.floor(t / seg);
+    if (i < N_SECTORS) {
+      const s = sectors[i];
+      // 앞 부채꼴의 마지막 점을 공유해 경계에 틈이 생기지 않게 한다
+      if (s.length === 0 && i > 0 && sectors[i - 1].length) {
+        s.push(sectors[i - 1][sectors[i - 1].length - 1]);
+      }
+      s.push([x, y]);
+    }
+    nextSampleT = t + sampleDt;
+  }
+  // 속력-시간 곡선: 첫 한 바퀴만 기록하면 이후는 주기적으로 되풀이된다
+  if (t <= T && t >= nextVT) {
+    vCurve.push([t, orbit.speed() * AU_YR_TO_KMS]);
+    nextVT = t + vSampleDt;
+  }
+}
+
+function recordLaw3() {
+  const tm = orbit.periodMeasured;
+  if (!tm) return;
+  const a3 = orbit.a ** 3;
+  if (law3Points.some((p) => Math.abs(p[0] - a3) < 1e-6)) return;   // 같은 a 는 한 번만
+  law3Points.push([a3, tm * tm]);
+}
+
+/* ── 좌표 변환 ── */
+function updateView(w, h) {
+  const a = orbit.a, e = orbit.e;
+  const b = a * Math.sqrt(Math.max(1 - e * e, 1e-9));
+  if ($("c-scale").checked) {
+    // 축척 고정: a 가 커지면 궤도가 실제로 커 보인다 (3법칙 비교용)
+    view.scale = Math.min(w, h) * 0.45 / 6;
+    view.cx = w / 2; view.cy = h / 2;
+  } else {
+    // 자동 맞춤: 타원 중심 (−ae, 0) 을 화면 중앙에 둔다
+    view.scale = Math.min(w * 0.44 / a, h * 0.44 / b);
+    view.cx = w / 2 + a * e * view.scale;
+    view.cy = h / 2;
+  }
+}
+const PX = (x) => view.cx + x * view.scale;
+const PY = (y) => view.cy - y * view.scale;
+
+/* ── 그리기 ── */
+function render() {
+  const { w, h } = fitCanvas(sky, ctx);
+  updateView(w, h);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = C.sky;
+  ctx.fillRect(0, 0, w, h);
+
+  const a = orbit.a, e = orbit.e;
+  const b = a * Math.sqrt(Math.max(1 - e * e, 1e-9));
+
+  if ($("c-l2").checked) drawSectors();
+  if ($("c-l1").checked) drawGeometry(a, e, b);
+  drawTrail();
+  drawBodies();
+}
+
+function drawTrail() {
+  if (trail.length < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(PX(trail[0][0]), PY(trail[0][1]));
+  for (let i = 1; i < trail.length; i++) ctx.lineTo(PX(trail[i][0]), PY(trail[i][1]));
+  ctx.strokeStyle = C.trail;
+  ctx.lineWidth = 1.8;
+  ctx.lineJoin = "round";
+  ctx.stroke();
+}
+
+/** 2법칙: 같은 시간(T/8) 동안 쓸고 간 부채꼴은 모양이 달라도 넓이가 같다 */
+function drawSectors() {
+  const areas = [];
+  for (let i = 0; i < N_SECTORS; i++) {
+    const s = sectors[i];
+    if (s.length < 3) continue;
+    ctx.beginPath();
+    ctx.moveTo(PX(0), PY(0));
+    for (const [x, y] of s) ctx.lineTo(PX(x), PY(y));
+    ctx.closePath();
+    ctx.fillStyle = i % 2 === 0 ? C.sectorA : C.sectorB;
+    ctx.fill();
+    ctx.strokeStyle = C.sectorE;
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+    areas.push(polygonArea([[0, 0], ...s, [0, 0]]));
+  }
+  sectorAreas = areas;
+}
+
+/** 1법칙: 태양은 타원의 중심이 아니라 '한 초점'에 있다 */
+function drawGeometry(a, e, b) {
+  const cxw = -a * e;                 // 타원 중심의 월드 x
+  const peri = a * (1 - e), apo = a * (1 + e);
+
+  ctx.save();
+  ctx.setLineDash([5, 5]);
+  ctx.strokeStyle = C.guide;
+  ctx.lineWidth = 1;
+  ctx.beginPath();                    // 장축
+  ctx.moveTo(PX(-apo), PY(0)); ctx.lineTo(PX(peri), PY(0));
+  ctx.moveTo(PX(cxw), PY(-b)); ctx.lineTo(PX(cxw), PY(b));   // 단축
+  ctx.stroke();
+  ctx.restore();
+
+  // 타원 중심 표시 (+)
+  ctx.strokeStyle = C.guide;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(PX(cxw) - 5, PY(0)); ctx.lineTo(PX(cxw) + 5, PY(0));
+  ctx.moveTo(PX(cxw), PY(0) - 5); ctx.lineTo(PX(cxw), PY(0) + 5);
+  ctx.stroke();
+
+  // 빈 초점 — 태양 반대편, 여기에는 아무것도 없다
+  const fx = PX(-2 * a * e), fy = PY(0);
+  ctx.beginPath();
+  ctx.arc(fx, fy, 4.5, 0, 7);
+  ctx.strokeStyle = C.guide;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // 타원의 정의: 두 초점까지의 거리 합은 항상 2a
+  const r1 = orbit.radius();
+  const r2 = Math.hypot(orbit.x + 2 * a * e, orbit.y);
+  ctx.strokeStyle = C.guide;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(PX(0), PY(0)); ctx.lineTo(PX(orbit.x), PY(orbit.y));
+  ctx.stroke();
+  ctx.save();
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  ctx.moveTo(fx, fy); ctx.lineTo(PX(orbit.x), PY(orbit.y));
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.font = '11px Consolas, "D2Coding", monospace';
+  ctx.fillStyle = C.muted;
+  ctx.textAlign = "center";
+  ctx.fillText("빈 초점", fx, fy - 11);
+  ctx.textAlign = "left";
+  ctx.fillText(`근일점 ${peri.toFixed(3)} AU`, PX(peri) + 7, PY(0) - 9);
+  ctx.textAlign = "right";
+  ctx.fillText(`원일점 ${apo.toFixed(3)} AU`, PX(-apo) - 7, PY(0) - 9);
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = C.ink;
+  ctx.font = '12px Consolas, "D2Coding", monospace';
+  ctx.fillText(
+    `r₁ + r₂ = ${r1.toFixed(4)} + ${r2.toFixed(4)} = ${(r1 + r2).toFixed(4)} AU` +
+    `   (2a = ${(2 * a).toFixed(4)})`, 14, 22);
+}
+
+function drawBodies() {
+  const sx = PX(0), sy = PY(0);
+  const glow = ctx.createRadialGradient(sx, sy, 2, sx, sy, 34);
+  glow.addColorStop(0, C.sun);
+  glow.addColorStop(1, "transparent");
+  ctx.globalAlpha = 0.28;
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(sx, sy, 34, 0, 7); ctx.fill();
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = C.sun;
+  ctx.beginPath(); ctx.arc(sx, sy, 7.5, 0, 7); ctx.fill();
+  ctx.font = '11px Consolas, "D2Coding", monospace';
+  ctx.textAlign = "center";
+  ctx.fillText("태양 (초점)", sx, sy + 24);
+
+  ctx.fillStyle = C.planet;
+  ctx.beginPath(); ctx.arc(PX(orbit.x), PY(orbit.y), 5.5, 0, 7); ctx.fill();
+}
+
+/* ── 3법칙 그래프 ── */
+function drawPlot() {
+  const { w, h } = fitCanvas(plot, pctx);
+  pctx.clearRect(0, 0, w, h);
+
+  const L = 44, R = 10, TOP = 10, B = 26;
+  const pw = w - L - R, ph = h - TOP - B;
+  if (pw < 20 || ph < 20) return;
+
+  const M = orbit.mass;
+  const xs = law3Points.map((p) => p[0]).concat([orbit.a ** 3]);
+  const ys = law3Points.map((p) => p[1]).concat([orbit.periodTheory() ** 2]);
+  const xmax = Math.max(Math.max(...xs) * 1.2, 0.5);
+  const ymax = Math.max(Math.max(...ys) * 1.2, 0.5);
+  const px = (v) => L + v / xmax * pw;
+  const py = (v) => TOP + ph - v / ymax * ph;
+
+  pctx.strokeStyle = C.line;
+  pctx.lineWidth = 1;
+  pctx.beginPath();
+  pctx.moveTo(L, TOP); pctx.lineTo(L, TOP + ph); pctx.lineTo(L + pw, TOP + ph);
+  pctx.stroke();
+
+  pctx.font = '10px Consolas, "D2Coding", monospace';
+  pctx.fillStyle = C.muted;
+  pctx.textAlign = "right";
+  pctx.fillText("a³ (AU³)", L + pw, TOP + ph + 18);
+  pctx.textAlign = "left";
+  pctx.fillText("T² (년²)", 2, TOP + 8);
+  for (const f of [0.5, 1]) {
+    pctx.textAlign = "center";
+    pctx.fillText((xmax * f).toFixed(1), px(xmax * f), TOP + ph + 14);
+    pctx.textAlign = "right";
+    pctx.fillText((ymax * f).toFixed(1), L - 5, py(ymax * f) + 3);
+  }
+
+  // 이론선 T² = a³/M (기울기 1/M), 축 범위 안에서 자른다
+  const xEnd = Math.min(xmax, ymax * M);
+  pctx.save();
+  pctx.setLineDash([5, 3]);
+  pctx.strokeStyle = C.good;
+  pctx.lineWidth = 1.5;
+  pctx.beginPath();
+  pctx.moveTo(px(0), py(0)); pctx.lineTo(px(xEnd), py(xEnd / M));
+  pctx.stroke();
+  pctx.restore();
+
+  pctx.fillStyle = C.good;
+  pctx.textAlign = "right";
+  pctx.fillText(`이론선 기울기 1/M = ${(1 / M).toFixed(2)}`, L + pw, TOP + 9);
+
+  for (const [a3, t2] of law3Points) {
+    pctx.fillStyle = C.planet;
+    pctx.beginPath(); pctx.arc(px(a3), py(t2), 3, 0, 7); pctx.fill();
+  }
+
+  // 현재 궤도 강조
+  const cx = px(orbit.a ** 3), cy = py((orbit.periodMeasured || orbit.periodTheory()) ** 2);
+  pctx.strokeStyle = C.sun;
+  pctx.lineWidth = 2;
+  pctx.beginPath(); pctx.arc(cx, cy, 5, 0, 7); pctx.stroke();
+
+  if (law3Points.length < 2) {
+    pctx.fillStyle = C.muted;
+    pctx.textAlign = "center";
+    pctx.fillText("장반경 a 를 바꿔 한 바퀴씩 돌리면", L + pw / 2, TOP + ph / 2 - 6);
+    pctx.fillText("실측한 점이 여기 쌓입니다", L + pw / 2, TOP + ph / 2 + 8);
+  }
+}
+
+/* ── 속력-시간 그래프 ──
+   근일점에서 빠르고 원일점에서 느리다. 이것이 2법칙(면적속도 일정)의 원인이다:
+   태양에 가까울수록 반지름이 짧아지는 만큼 빨라져서 쓸고 가는 넓이가 같아진다.
+   vis-viva 로 얻는 양 끝 속도는 v = √(GM/a · (1±e)/(1∓e)) 이고,
+   따라서 최대/최소 비는 정확히 (1+e)/(1−e) 이다.                          */
+const vPeri = () => Math.sqrt(orbit.gm / orbit.a * (1 + orbit.e) / (1 - orbit.e)) * AU_YR_TO_KMS;
+const vApo  = () => Math.sqrt(orbit.gm / orbit.a * (1 - orbit.e) / (1 + orbit.e)) * AU_YR_TO_KMS;
+
+function drawVPlot() {
+  const { w, h } = fitCanvas(vplot, vctx);
+  vctx.clearRect(0, 0, w, h);
+
+  const L = 52, R = 92, TOP = 12, B = 24;
+  const pw = w - L - R, ph = h - TOP - B;
+  if (pw < 20 || ph < 20) return;
+
+  const vmax = vPeri(), vmin = vApo();
+  const ytop = vmax * 1.14;                     // y축을 0부터 → 속도비가 정직하게 보인다
+  const px = (t) => L + (t / T) * pw;
+  const py = (v) => TOP + ph - (v / ytop) * ph;
+
+  vctx.font = '10px Consolas, "D2Coding", monospace';
+
+  // 옅은 격자
+  vctx.strokeStyle = C.lineSoft;
+  vctx.lineWidth = 1;
+  vctx.beginPath();
+  for (const f of [0.25, 0.5, 0.75]) {
+    vctx.moveTo(L, TOP + ph * f); vctx.lineTo(L + pw, TOP + ph * f);
+  }
+  vctx.stroke();
+
+  // 이론값 기준선 — 측정 곡선이 여기 정확히 닿아야 한다
+  vctx.save();
+  vctx.setLineDash([4, 4]);
+  vctx.strokeStyle = C.good;
+  vctx.lineWidth = 1;
+  vctx.beginPath();
+  vctx.moveTo(L, py(vmax)); vctx.lineTo(L + pw, py(vmax));
+  vctx.moveTo(L, py(vmin)); vctx.lineTo(L + pw, py(vmin));
+  vctx.stroke();
+  vctx.restore();
+
+  vctx.fillStyle = C.good;
+  vctx.textAlign = "left";
+  vctx.fillText(`v최대 ${vmax.toFixed(1)}`, L + pw + 6, py(vmax) + 3);
+  vctx.fillText(`v최소 ${vmin.toFixed(1)}`, L + pw + 6, py(vmin) + 3);
+
+  // 곡선 아래 면적
+  if (vCurve.length > 1) {
+    vctx.beginPath();
+    vctx.moveTo(px(vCurve[0][0]), py(0));
+    for (const [t, v] of vCurve) vctx.lineTo(px(t), py(v));
+    vctx.lineTo(px(vCurve[vCurve.length - 1][0]), py(0));
+    vctx.closePath();
+    vctx.fillStyle = C.vFill;
+    vctx.fill();
+
+    vctx.beginPath();
+    vctx.moveTo(px(vCurve[0][0]), py(vCurve[0][1]));
+    for (const [t, v] of vCurve) vctx.lineTo(px(t), py(v));
+    vctx.strokeStyle = C.planet;
+    vctx.lineWidth = 1.8;
+    vctx.lineJoin = "round";
+    vctx.stroke();
+  }
+
+  // 축
+  vctx.strokeStyle = C.line;
+  vctx.lineWidth = 1;
+  vctx.beginPath();
+  vctx.moveTo(L, TOP); vctx.lineTo(L, TOP + ph); vctx.lineTo(L + pw, TOP + ph);
+  vctx.stroke();
+
+  vctx.fillStyle = C.muted;
+  vctx.textAlign = "right";
+  vctx.fillText("0", L - 6, py(0) + 3);
+  vctx.fillText(vmax.toFixed(0), L - 6, py(vmax) + 3);
+  vctx.save();
+  vctx.translate(11, TOP + ph / 2);
+  vctx.rotate(-Math.PI / 2);
+  vctx.textAlign = "center";
+  vctx.fillText("속력 (km/s)", 0, 0);
+  vctx.restore();
+
+  // x축: 궤도상의 어느 지점인지로 읽히게 한다
+  vctx.textAlign = "center";
+  vctx.fillStyle = C.sun;
+  vctx.fillText("근일점", px(0), TOP + ph + 15);
+  vctx.fillText("근일점", px(T), TOP + ph + 15);
+  vctx.fillStyle = C.muted;
+  vctx.fillText("원일점", px(T / 2), TOP + ph + 15);
+  vctx.textAlign = "left";
+  vctx.fillText(`시간 (년) · 한 주기 = ${T.toFixed(3)}`, L + pw + 6, TOP + ph + 15);
+
+  // 현재 위치 — 측정값 그대로라 곡선 위를 정확히 따라간다
+  const phase = T > 0 ? orbit.t % T : 0;
+  const vNow = orbit.speed() * AU_YR_TO_KMS;
+  vctx.save();
+  vctx.setLineDash([2, 3]);
+  vctx.strokeStyle = C.guide;
+  vctx.beginPath();
+  vctx.moveTo(px(phase), TOP); vctx.lineTo(px(phase), TOP + ph);
+  vctx.stroke();
+  vctx.restore();
+  vctx.fillStyle = C.planet;
+  vctx.beginPath(); vctx.arc(px(phase), py(vNow), 4, 0, 7); vctx.fill();
+}
+
+/* ── 판독부 ── */
+function updateEphem() {
+  const [de, dl] = orbit.drift();
+  const tm = orbit.periodMeasured;
+  $("e-r").innerHTML = orbit.radius().toFixed(3) + ' <u>AU</u>';
+  $("e-v").innerHTML = (orbit.speed() * AU_YR_TO_KMS).toFixed(2) + ' <u>km/s</u>';
+  $("e-tt").innerHTML = orbit.periodTheory().toFixed(4) + ' <u>년</u>';
+  $("e-tm").innerHTML = tm ? tm.toFixed(4) + ' <u>년</u>' : '<u>측정 중…</u>';
+  $("e-da").innerHTML = (Math.abs(orbit.angMomentum()) / 2).toFixed(4) + ' <u>AU²/년</u>';
+  $("e-ra").innerHTML = tm
+    ? (tm * tm / orbit.a ** 3).toFixed(4) + ` <u>· 이론 ${(1 / orbit.mass).toFixed(4)}</u>`
+    : '<u>측정 중…</u>';
+  $("e-dr").innerHTML = (Math.max(de, dl) * 100).toFixed(4) + ' <u>%</u>';
+  $("e-el").innerHTML = orbit.t.toFixed(2) + ' <u>년</u>';
+
+  const e = orbit.e;
+  $("v-ratio").innerHTML = e < 1e-6
+    ? "원궤도 — 속력이 변하지 않습니다"
+    : `근일점이 원일점보다 <b>${(vPeri() / vApo()).toFixed(2)}배</b> 빠릅니다 ` +
+      `· (1+e)/(1−e) = ${((1 + e) / (1 - e)).toFixed(2)}`;
+
+  const note = $("sector-note");
+  if (sectorAreas.length && $("c-l2").checked) {
+    const lo = Math.min(...sectorAreas), hi = Math.max(...sectorAreas);
+    const avg = sectorAreas.reduce((s, v) => s + v, 0) / sectorAreas.length;
+    const spread = avg ? (hi - lo) / avg * 100 : 0;
+    note.innerHTML =
+      `부채꼴 ${sectorAreas.length}/${N_SECTORS}개 · 넓이 <b>${lo.toFixed(4)}~${hi.toFixed(4)}</b> AU² ` +
+      `(편차 ${spread.toFixed(2)}%) — 모양은 달라도 넓이는 같습니다.`;
+  } else {
+    note.innerHTML = "";
+  }
+}
+
+/* ── 루프 ── */
+let last = performance.now();
+function frame(now) {
+  let dt = (now - last) / 1000;
+  last = now;
+  // 탭을 벗어났다 돌아왔을 때 적분이 폭주하지 않도록 클램프
+  dt = Math.min(Math.max(dt, 0), 0.05);
+
+  if (running) {
+    orbit.advance(+$("s-s").value * dt, onSample);
+    if (orbit.periCount > lastPeriCount) {
+      lastPeriCount = orbit.periCount;
+      recordLaw3();
+    }
+  }
+  render();
+  drawPlot();
+  drawVPlot();
+  updateEphem();
+  requestAnimationFrame(frame);
+}
+
+/* ── 배선 ── */
+const fmt = { "s-e": 3, "s-a": 2, "s-m": 2, "s-s": 2 };
+const valId = { "s-e": "v-e", "s-a": "v-a", "s-m": "v-m", "s-s": "v-s" };
+for (const id of Object.keys(fmt)) {
+  const el = $(id);
+  const sync = () => { $(valId[id]).textContent = (+el.value).toFixed(fmt[id]); };
+  el.addEventListener("input", () => {
+    sync();
+    if (id === "s-m") law3Points = [];   // T²=a³/M — M 이 바뀌면 직선 기울기가 바뀐다
+    if (id !== "s-s") resetSim();
+  });
+  sync();
+}
+
+$("btn-play").addEventListener("click", (ev) => {
+  running = !running;
+  ev.currentTarget.textContent = running ? "일시정지" : "재생";
+});
+$("btn-reset").addEventListener("click", resetSim);
+
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", readTokens);
+new MutationObserver(readTokens).observe(document.documentElement, {
+  attributes: true, attributeFilter: ["data-theme"],
+});
+
+readTokens();
+resetSim();
+if (!running) $("btn-play").textContent = "재생";
+requestAnimationFrame(frame);
+
+})();
+</script>
+</body>
+</html>
